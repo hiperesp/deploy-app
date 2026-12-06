@@ -1,9 +1,19 @@
 import { exec } from 'child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 const kHost = Symbol('host');
 const kPort = Symbol('port');
 const kUsername = Symbol('username');
 const kPrivateKey = Symbol('privateKey');
+const kPemPath = Symbol('pemPath');
+
+// A chave privada é escrita em disco uma única vez por namespace e
+// reutilizada em todas as conexões SSH. Antes, cada comando criava 2
+// arquivos temporários com mktemp que nunca eram apagados (mais de 5 mil
+// arquivos vazados em /tmp no servidor de produção).
+const kGetPemPath = Symbol('getPemPath');
 
 const kExecCommandRealTimeOutput = Symbol('execCommandRealTimeOutput');
 const kExecCommand = Symbol('execCommand');
@@ -350,15 +360,21 @@ export default class DokkuSSH {
         });
     }
     
+    [kGetPemPath]() {
+        if(!this[kPemPath]) {
+            const pemPath = path.join(os.tmpdir(), `deploy-app-${process.pid}-${Math.random().toString(36).slice(2)}.pem`);
+            fs.writeFileSync(pemPath, this[kPrivateKey] + "\n", { mode: 0o600 });
+            this[kPemPath] = pemPath;
+            // Remove a chave do disco quando o processo terminar.
+            process.once('exit', () => { try { fs.unlinkSync(pemPath); } catch(e) {} });
+        }
+        return this[kPemPath];
+    }
+
     [kExecCommandRealTimeOutput](command, fullStdout = null, fullStderr = null, onStdout = null, onStderr = null) {
         return new Promise((resolve, reject) => {
             const child = exec(`
-TMP_BASE64=$(mktemp)
-TMP_PEM=$(mktemp)
-echo "${Buffer.from(this[kPrivateKey]+"\n").toString('base64')}" >> $TMP_BASE64
-base64 -d $TMP_BASE64 >> $TMP_PEM
-chmod 600 $TMP_PEM
-ssh -t -o StrictHostKeyChecking=no ${this[kUsername]}@${this[kHost]} -p ${this[kPort]} -i $TMP_PEM 'shell' <<'SSH_EOF'
+ssh -t -o StrictHostKeyChecking=no ${this[kUsername]}@${this[kHost]} -p ${this[kPort]} -i ${this[kGetPemPath]()} 'shell' <<'SSH_EOF'
 ${command}
 SSH_EOF
             `.trim(), (error, stdout, stderr) => {

@@ -15,6 +15,7 @@ export default class App extends Model {
     #builder;
     #psInspect;
     #updateCheck;
+    #instancesCache = null;
 
     #lastRefreshTime = 0;
 
@@ -76,6 +77,10 @@ export default class App extends Model {
     }
 
     get instances() {
+        // O getter era recalculado do zero a cada toJson()/render, percorrendo
+        // o docker inspect inteiro. Agora o resultado é cacheado até o próximo
+        // refresh com psInspect novo.
+        if(this.#instancesCache) return this.#instancesCache;
         const instances = [];
 
         for(const instance of this.psInspect) {
@@ -156,6 +161,7 @@ export default class App extends Model {
             return 0;
         });
 
+        this.#instancesCache = instances;
         return instances;
     }
 
@@ -229,11 +235,15 @@ export default class App extends Model {
         this.#ssl        = ssl;
         this.#config     = config;
         this.#builder    = builder;
-        this.#updateCheck.check(this.config.all);
+        // Antes era fire-and-forget: vários checks do mesmo app podiam rodar
+        // em paralelo, sem timeout. Agora é aguardado (e o check em si tem
+        // cache de 1h e timeout de 10s).
+        await this.#updateCheck.check(this.config.all);
 
         if(!fullRefresh) return;
 
         this.#psInspect  = await this.namespace.psInspect(this.name);
+        this.#instancesCache = null;
         this.#lastRefreshTime = Date.now();
 
     }

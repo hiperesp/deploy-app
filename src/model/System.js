@@ -7,6 +7,7 @@ export default class System extends Model {
 
     #namespaces = [];
     #lastRefreshTime = 0;
+    #systemAppPathCache = undefined;
 
     get namespaces() {
         return this.#namespaces;
@@ -18,11 +19,14 @@ export default class System extends Model {
         return os.hostname();
     }
     get systemAppPath() {
+        // O hostname do container não muda em tempo de execução, mas esse
+        // getter percorria todos os apps/instances a cada render. Cacheia.
+        if(this.#systemAppPathCache !== undefined) return this.#systemAppPathCache;
         for(const namespace of this.namespaces) {
             for(const app of namespace.apps) {
                 for(const instance of app.instances) {
                     if(instance.hostname === this.hostname) {
-                        return {
+                        return this.#systemAppPathCache = {
                             namespace: namespace.name,
                             app: app.name,
                         }
@@ -30,7 +34,7 @@ export default class System extends Model {
                 }
             }
         }
-        return null;
+        return this.#systemAppPathCache = null;
     }
 
     toJson() {
@@ -44,6 +48,7 @@ export default class System extends Model {
 
     async refresh() {
         await Promise.all(this.namespaces.map(namespace => namespace.refresh()));
+        this.#systemAppPathCache = undefined;
         this.#lastRefreshTime = Date.now();
         setTimeout(this.refresh.bind(this), (process.env.REFRESH_INTERVAL || 600) * 1000, null);
     }
