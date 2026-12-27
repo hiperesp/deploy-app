@@ -125,6 +125,20 @@ export default class App extends Model {
                 });
             }
 
+            // Nem todo container está na rede bridge: um app pode rodar só
+            // numa rede customizada (ex.: pc-on-demand-dev na pcon-net), em
+            // host ou none. Assumir Networks.bridge derrubava a listagem
+            // inteira com "Cannot read properties of undefined (reading
+            // 'Gateway')". Prefere a bridge quando existe (comportamento
+            // antigo), senão a primeira rede com IP, senão a primeira.
+            const networks = instance.NetworkSettings?.Networks ?? {};
+            const networkEntries = Object.entries(networks);
+            const [networkName, network] =
+                networkEntries.find(([name]) => name === "bridge") ??
+                networkEntries.find(([, entry]) => entry?.IPAddress) ??
+                networkEntries[0] ??
+                [null, {}];
+
             instances.push({
                 id: instance.Id,
                 dyno: instance.Config.Labels["com.dokku.dyno"],
@@ -133,10 +147,11 @@ export default class App extends Model {
                 hostname: instance.Config.Hostname,
                 name: instance.Name,
                 networkSettings: {
-                    gateway: instance.NetworkSettings.Networks.bridge.Gateway,
-                    ipAddress: instance.NetworkSettings.Networks.bridge.IPAddress,
-                    ipPrefixLen: instance.NetworkSettings.Networks.bridge.IPPrefixLen,
-                    macAddress: instance.NetworkSettings.Networks.bridge.MacAddress,
+                    network: networkName,
+                    gateway: network?.Gateway || null,
+                    ipAddress: network?.IPAddress || null,
+                    ipPrefixLen: network?.IPPrefixLen ?? null,
+                    macAddress: network?.MacAddress || null,
                     ports,
                 },
                 uptime: new Date(instance.State.StartedAt).getTime(),
